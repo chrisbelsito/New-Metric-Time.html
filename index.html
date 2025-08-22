@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NMT (20h) + EST Clock</title>
+<style>
+/* ---------- Page & Background ---------- */
+:root{--bg-speed:60s}
+body{
+  margin:0;padding:30px;
+  font-family:"Orbitron",sans-serif;
+  display:flex;flex-direction:column;align-items:center;
+  min-height:100vh;overflow:hidden;position:relative;
+  background: linear-gradient(135deg,#ff007f,#ff8c00,#fff700,#00ffff,#6a0dad,#ff0044);
+  background-size:600% 600%;
+  animation:bgPulse var(--bg-speed) ease infinite;
+}
+@keyframes bgPulse{
+  0%{background-position:0% 50%}
+  50%{background-position:100% 50%}
+  100%{background-position:0% 50%}
+}
+
+/* ---------- Layout ---------- */
+.clock-container{display:flex;flex-wrap:wrap;justify-content:center;gap:60px;margin-top:40px;position:relative;z-index:1}
+.clock-box{
+  display:flex;flex-direction:column;align-items:center;border-radius:30px;padding:35px;
+  background:rgba(255,255,255,0.22);
+  border:2px solid rgba(255,255,255,0.28);
+  backdrop-filter:blur(15px) saturate(150%);
+  min-width:300px;transition:transform .28s,box-shadow .28s,background 1s linear;
+  animation:boxPulse var(--bg-speed) ease infinite;
+}
+@keyframes boxPulse{
+  0%{background:rgba(255,255,255,0.22)}
+  25%{background:rgba(255,220,220,0.26)}
+  50%{background:rgba(255,255,220,0.30)}
+  75%{background:rgba(220,255,255,0.26)}
+  100%{background:rgba(255,255,255,0.22)}
+}
+.clock-box:hover{transform:scale(1.08) rotate(-1deg);box-shadow:0 15px 60px rgba(255,0,128,0.7),inset 0 0 50px rgba(0,255,255,0.34)}
+
+/* ---------- Text styling (darker shadows for readability) ---------- */
+.label{font-size:1.8em;font-weight:900;color:#ffffff;text-shadow:3px 3px 10px rgba(0,0,0,0.95);margin-bottom:8px}
+.digital{font-size:3em;color:#ffffff;text-shadow:3px 3px 12px rgba(0,0,0,0.95);margin-bottom:6px}
+.dateInfo{font-size:1.15em;color:#ffffaa;text-shadow:2px 2px 10px rgba(0,0,0,0.9);margin-top:8px}
+
+/* ---------- Canvas ---------- */
+canvas{margin-top:20px;border-radius:50%;box-shadow:0 0 25px rgba(0,0,0,0.45) inset,0 0 30px rgba(0,0,0,0.3)}
+/* keep the canvas responsive */
+@media (max-width:420px){
+  body{padding:14px}
+  .clock-box{padding:20px;min-width:230px}
+  .digital{font-size:2.2rem}
+  .label{font-size:1.4rem}
+}
+</style>
+</head>
+<body>
+
+<div class="clock-container">
+  <div class="clock-box">
+    <div class="label">New Metric Time (NMT)</div>
+    <div class="digital" id="metricTime">--:--:-- AM</div>
+    <canvas id="metricAnalog" width="320" height="320"></canvas>
+    <div class="dateInfo" id="metricDate"></div>
+  </div>
+
+  <div class="clock-box">
+    <div class="label">Eastern Standard Time (EST)</div>
+    <div class="digital" id="estTime">--:--:-- PM</div>
+    <canvas id="estAnalog" width="320" height="320"></canvas>
+    <div class="dateInfo" id="estDate"></div>
+  </div>
+</div>
+
+<script>
+/* ---------- Visual helper (season color sets) ---------- */
+function getSeasonColors(s){
+  return {
+    "Spring":["#ffefef","#ffe6ff"],
+    "Summer":["#fffde0","#fff1cc"],
+    "Fall":["#fff0e0","#ffd0c0"],
+    "Winter":["#f0f8ff","#e6f2ff"]
+  }[s] || ["#ffffff","#f0f0f0"];
+}
+
+/* ---------- Draw analog clock: 10-hour face (0..10 fractional hour) ---------- */
+function drawAnalogClock(ctx, hourFraction, minuteValue, secondValue, hourDivisions, isEST=false, season=''){
+  const r = ctx.canvas.width / 2;
+  ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
+  ctx.save();
+  ctx.translate(r,r);
+
+  // lighter face for readability
+  const faceGrad = ctx.createRadialGradient(0,0,r*0.2,0,0,r);
+  faceGrad.addColorStop(0,'#ffffff');
+  faceGrad.addColorStop(1,'#f6f6f6');
+  ctx.beginPath();
+  ctx.arc(0,0,r-6,0,Math.PI*2);
+  ctx.fillStyle = faceGrad;
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#111';
+  ctx.shadowColor = "rgba(0,0,0,0.35)";
+  ctx.shadowBlur = 2;
+  ctx.stroke();
+
+  // ticks (100 for NMT minute/second, 60 for EST)
+  const totalTicks = isEST ? 60 : 100;
+  for(let i=0;i<totalTicks;i++){
+    const a = i * 2 * Math.PI / totalTicks - Math.PI/2;
+    const inner = (i % 5 === 0) ? r - 28 : r - 22;
+    const outer = r - 6;
+    ctx.beginPath();
+    ctx.moveTo(inner*Math.cos(a), inner*Math.sin(a));
+    ctx.lineTo(outer*Math.cos(a), outer*Math.sin(a));
+    ctx.lineWidth = (i % 5 === 0) ? 2 : 1;
+    ctx.strokeStyle = '#111';
+    ctx.stroke();
+  }
+
+  // hour numbers 1..10
+  ctx.fillStyle = '#111';
+  ctx.font = `${r*0.14}px Orbitron, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for(let n=1;n<=hourDivisions;n++){
+    const a = n * 2 * Math.PI / hourDivisions - Math.PI/2;
+    ctx.fillText(n.toString(), (r-40)*Math.cos(a), (r-40)*Math.sin(a));
+  }
+
+  // angles
+  // hourFraction is fractional hours within half (0..10), so hour hand uses that directly
+  const hourAngle = hourFraction * 2*Math.PI / hourDivisions - Math.PI/2;
+  // minuteValue: 0..99 (NMT) or 0..59 (EST)
+  const minuteDiv = isEST ? 60 : 100;
+  const minuteAngle = (minuteValue) * 2*Math.PI / minuteDiv - Math.PI/2;
+  // seconds likewise
+  const secondDiv = isEST ? 60 : 100;
+  const secondAngle = (secondValue) * 2*Math.PI / secondDiv - Math.PI/2;
+
+  // hands (darker, high contrast)
+  function drawHand(len, w, colorA, colorB, shadowColor, shadowBlur, angle){
+    const g = ctx.createLinearGradient(0,0,len,len);
+    g.addColorStop(0,colorA); g.addColorStop(1,colorB);
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.lineTo(len*Math.cos(angle), len*Math.sin(angle));
+    ctx.lineWidth = w;
+    ctx.strokeStyle = g;
+    ctx.shadowColor = shadowColor;
+    ctx.shadowBlur = shadowBlur;
+    ctx.stroke();
+  }
+
+  // hour
+  drawHand(r-80, 7, '#111', '#333', 'rgba(0,0,0,0.6)', 4, hourAngle);
+  // minute
+  drawHand(r-54, 5, '#222', '#444', 'rgba(0,0,0,0.5)', 3, minuteAngle);
+  // second - darker pulsing handled outside via alpha
+  ctx.beginPath();
+  ctx.moveTo(0,0);
+  ctx.lineTo((r-34)*Math.cos(secondAngle),(r-34)*Math.sin(secondAngle));
+  ctx.lineWidth = 2;
+  // strokeStyle and shadow set by caller for pulsing
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/* ---------- Format helper ---------- */
+function pad2(n){return n.toString().padStart(2,'0');}
+
+/* ---------- NMT (20h) conversion ----------
+   nmt_total = fraction_of_day * 20 (0..20)
+   period = nmt_total < 10 ? AM : PM
+   within_half = nmt_total % 10  (0..10)
+   displayHour = Math.floor(within_half) -> if 0 show 10
+   minutes = fractional part of within_half * 100
+   seconds = fractional part of minutes * 100
+-------------------------------------------*/
+function computeNMTComponents(date){
+  const midnight = new Date(date.getFullYear(),date.getMonth(),date.getDate(),0,0,0,0);
+  const secondsSinceMidnight = (date - midnight) / 1000;
+  const secondsPerDay = 24*60*60;
+  const fractionDay = secondsSinceMidnight / secondsPerDay; // 0..1
+  let nmt_total = fractionDay * 20; // 0..20
+  // within half (0..10)
+  const within_half = nmt_total % 10;
+  const period = nmt_total < 10 ? 'AM' : 'PM';
+  const hour_float = within_half; // fractional hour within 0..10
+  const hour_int = Math.floor(hour_float);
+  const displayHour = (hour_int === 0) ? 10 : hour_int; // 0 -> 10 for display
+  const minute_float = (hour_float - hour_int) * 100;
+  const minute_int = Math.floor(minute_float);
+  const second_float = (minute_float - minute_int) * 100;
+  const second_int = Math.floor(second_float + 1e-9);
+  // For analog: pass fractional hour (hour_float + minute_float/100 etc.)
+  const analog_hour_fraction = hour_float + (minute_float/100);
+  const analog_minute = minute_float + (second_float/100);
+  const analog_second = second_int;
+  return {
+    period, displayHour, minute_int, second_int,
+    analog_hour_fraction, analog_minute, analog_second,
+    year: date.getFullYear()
+  };
+}
+
+/* ---------- EST helper ---------- */
+function computeESTComponents(date){
+  // create a locale-formatted EST time using toLocaleString and parse
+  const strH = date.toLocaleString('en-US',{hour:'2-digit',hour12:false,timeZone:'America/New_York'});
+  const strM = date.toLocaleString('en-US',{minute:'2-digit',timeZone:'America/New_York'});
+  const strS = date.toLocaleString('en-US',{second:'2-digit',timeZone:'America/New_York'});
+  const hour = parseInt(strH,10);
+  const minute = parseInt(strM,10);
+  const second = parseInt(strS,10);
+  return {hour,minute,second};
+}
+
+/* ---------- Drawing loop & DOM updates ---------- */
+function updateClocks(){
+  const now = new Date();
+
+  // NMT (20h) components
+  const nmt = computeNMTComponents(now);
+  const nmtHourStr = pad2(nmt.displayHour);
+  const nmtMinStr = pad2(nmt.minute_int);
+  const nmtSecStr = pad2(nmt.second_int);
+  document.getElementById('metricTime').textContent = `${nmtHourStr}:${nmtMinStr}:${nmtSecStr} ${nmt.period}`;
+  document.getElementById('metricDate').textContent = `${nmt.period}, Month ${Math.ceil(((now - new Date(now.getFullYear(),0,1))/(24*60*60*1000))+1 / 1)}`; // keep previous style, year below
+  // replace metricDate with season/month/day/year similar to prior style:
+  const metricDateObj = getMetricDateSimplified(now);
+  document.getElementById('metricDate').textContent = `${metricDateObj.season}, Month ${metricDateObj.month}, Day ${metricDateObj.day}, ${metricDateObj.year}`;
+
+  // Draw NMT analog (10-hour face)
+  const metricCtx = document.getElementById('metricAnalog').getContext('2d');
+  // draw second hand with darker pulsing
+  const secPulse = Math.abs(Math.sin(Date.now()/500));
+  // Prepare second stroke style
+  metricCtx.strokeStyle = `rgba(120,0,0,${0.85});`; // default; we'll override when drawing second
+  drawAnalogClock(metricCtx, nmt.analog_hour_fraction, nmt.analog_minute, nmt.analog_second, 10, false, metricDateObj.season);
+  // draw darker pulsing second by redrawing only the second line
+  drawSecondOnly(metricCtx, nmt.analog_second, false, secPulse);
+
+  // EST
+  const estComp = computeESTComponents(now);
+  const estH = estComp.hour, estM = estComp.minute, estS = estComp.second;
+  document.getElementById('estTime').textContent = formatAMPM(estH, estM, estS);
+  const estSeasonObj = getSeasonForDate(new Date(now.toLocaleString('en-US',{timeZone:'America/New_York'})));
+  document.getElementById('estDate').textContent = `${estSeasonObj.season}, ${estSeasonObj.monthName} ${estSeasonObj.day}, ${estSeasonObj.yearNum}`;
+  const estCtx = document.getElementById('estAnalog').getContext('2d');
+  drawAnalogClock(estCtx, (estH%12)+(estM/60)+(estS/3600), estM + (estS/60), estS, 12, true, estSeasonObj.season);
+  drawSecondOnly(estCtx, estS, true, secPulse);
+}
+
+/* drawSecondOnly: overlays the second hand with darker pulsing color */
+function drawSecondOnly(ctx, secondValue, isEST, pulse){
+  const r = ctx.canvas.width/2;
+  ctx.save();
+  ctx.translate(r,r);
+  const secondDiv = isEST ? 60 : 100;
+  const secA = secondValue * 2*Math.PI / secondDiv - Math.PI/2;
+  ctx.beginPath();
+  ctx.moveTo(0,0);
+  ctx.lineTo((r-34)*Math.cos(secA),(r-34)*Math.sin(secA));
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = `rgba(140,0,0,${0.9})`; // darker red
+  ctx.shadowColor = `rgba(140,0,0,${0.65 * pulse})`;
+  ctx.shadowBlur = 6 * Math.max(0.2,pulse);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* ---------- Utility: metric date (season, month, day) using prior logic ---------- */
+function getMetricDateSimplified(now){
+  const year = now.getFullYear();
+  const startOfYear = new Date(year,0,1);
+  const elapsedDays = Math.floor((now - startOfYear) / (24*60*60*1000));
+  const leap = (year%4===0 && (year%100!==0 || year%400===0));
+  const monthLengths = [100,100,100, leap?66:65];
+  let dayCounter = elapsedDays;
+  let month = 1, day = 1;
+  for(let i=0;i<4;i++){
+    if(dayCounter < monthLengths[i]){ month = i+1; day = dayCounter+1; break; }
+    dayCounter -= monthLengths[i];
+  }
+  let season = month===1 ? "Spring" : month===2 ? "Summer" : month===3 ? "Fall" : "Winter";
+  return {season,month,day,year};
+}
+
+/* ---------- EST season (reused) ---------- */
+function getSeasonForDate(now){
+  const y = now.getFullYear();
+  const seasons = [
+    {name:"Spring", start:new Date(y,2,20)},
+    {name:"Summer", start:new Date(y,5,21)},
+    {name:"Fall",   start:new Date(y,8,22)},
+    {name:"Winter", start:new Date(y,11,21)}
+  ];
+  let season, startDate;
+  for(let i=0;i<seasons.length;i++){
+    const next = seasons[(i+1)%seasons.length];
+    if(now >= seasons[i].start && now < next.start){ season = seasons[i].name; startDate = seasons[i].start; break; }
+  }
+  if(!season){ season = "Winter"; startDate = new Date(y-1,11,21); }
+  const dayInSeason = Math.floor((now - startDate)/(24*60*60*1000)) + 1;
+  return {season, dayInSeason, monthName: now.toLocaleString('default',{month:'long'}), day: now.getDate(), yearNum: now.getFullYear()};
+}
+
+/* ---------- small helpers ---------- */
+function formatAMPM(h,m,s){
+  const ampm = h>=12 ? "PM" : "AM";
+  let hh = h % 12; if(hh === 0) hh = 12;
+  return `${String(hh).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')} ${ampm}`;
+}
+
+/* ---------- Start loop ---------- */
+setInterval(updateClocks,50);
+updateClocks();
+</script>
+</body>
+</html>
